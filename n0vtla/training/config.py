@@ -18,6 +18,7 @@ import tyro
 import n0vtla.models.model as _model
 import n0vtla.models.pi0_config as pi0_config
 import n0vtla.models.tokenizer as _tokenizer
+import n0vtla.policies.arx_policy as arx_policy
 import n0vtla.policies.canonical_tactile_policy as canonical_tactile_policy
 import n0vtla.policies.canonical_schema as cs
 import n0vtla.policies.flexiv_policy as flexiv_policy
@@ -622,6 +623,34 @@ class LeRobotSimTactileJointDataConfig(DataConfigFactory):
 
 
 @dataclasses.dataclass(frozen=True)
+class LeRobotArxDataConfig(DataConfigFactory):
+    @override
+    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
+        stats_map = {"state": "observation.state", "actions": "action"}
+        source_map = {
+            **arx_policy.ARX_IMAGES, "observation.state": "observation.state",
+            "action": "action", "prompt": "prompt",
+        }
+        fps = _get_local_dataset_fps(self.repo_id)
+        return dataclasses.replace(
+            self.create_base_config(assets_dirs, model_config),
+            repack_transforms=_transforms.Group(inputs=[_transforms.RepackTransform(source_map)]),
+            data_transforms=_transforms.Group(
+                inputs=[canonical_tactile_policy.CanonicalTactileInputs()],
+                outputs=[flexiv_policy.FlexivJointOutputs(action_dim=7)],
+            ),
+            model_transforms=ModelTransformFactory()(model_config),
+            action_sequence_keys=("action",),
+            prompt_from_task=True,
+            stats_transforms=[_transforms.RepackTransform(stats_map)],
+            extra_delta_timestamps={
+                arx_policy.ARX_IMAGES[key]: [-_LATENT_BASELINE_FRAMES / fps, 0.0]
+                for key in arx_policy.TACTILE_KEYS
+            },
+        )
+
+
+@dataclasses.dataclass(frozen=True)
 class TrainConfig:
     # Name of the config. Must be unique. Will be used to reference this config.
     name: tyro.conf.Suppress[str]
@@ -1021,6 +1050,31 @@ _CONFIGS = [
     ),
     # RoboArena & PolaRiS configs.
 ]
+
+_tactile_posttrain = next(config for config in _CONFIGS if config.name == "vtla_tactile_posttrain")
+_CONFIGS.append(
+    dataclasses.replace(
+        _tactile_posttrain,
+        name="vtla_arx_heat",
+        model=dataclasses.replace(_tactile_posttrain.model, tactile_image_keys=cs.TACTILE_SHORT_KEYS),
+        data=LeRobotArxDataConfig(
+            repo_id=os.environ.get(
+                "VTLA_ARX_DATASET",
+                str(pathlib.Path(__file__).resolve().parents[3] / "openpi-arx" / "dataset" / arx_policy.DATASET_ID),
+            ),
+            assets=AssetsConfig(asset_id=os.environ.get("VTLA_ARX_ASSET_ID") or arx_policy.DATASET_ID),
+        ),
+        policy_metadata=arx_policy.METADATA,
+        batch_size=4,
+        num_workers=2,
+        save_interval=10_000,
+        num_train_steps=20_000,
+        lr_schedule=_optimizer.CosineDecaySchedule(
+            warmup_steps=200, peak_lr=1e-5, decay_steps=20_000, decay_lr=1e-6
+        ),
+        wandb_enabled=True,
+    )
+)
 
 if len({config.name for config in _CONFIGS}) != len(_CONFIGS):
     raise ValueError("Config names must be unique.")

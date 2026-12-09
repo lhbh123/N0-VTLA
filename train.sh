@@ -73,6 +73,7 @@ echo "LOG_FILE=$REPO_ROOT/$LOG_FILE"
 
 "$PYTHON_BIN" - "$CONFIG_NAME" "$NPROC_PER_NODE" <<'PY'
 import pathlib
+import os
 import sys
 
 import torch
@@ -97,7 +98,7 @@ for label, path in (("pretrained checkpoint", checkpoint), ("dataset", dataset),
     if not path.exists():
         raise SystemExit(f"missing {label}: {path}")
 
-AutoConfig.from_pretrained("facebook/dinov2-base", local_files_only=True)
+AutoConfig.from_pretrained(os.environ.get("VTLA_DINOV2_PATH") or "facebook/dinov2-base", local_files_only=True)
 
 print(f"environment OK: torch={torch.__version__}, GPUs={visible_gpus}")
 print(f"config OK: {cfg.name}")

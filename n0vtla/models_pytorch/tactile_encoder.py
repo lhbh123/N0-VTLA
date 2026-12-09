@@ -22,6 +22,7 @@ tokens at 224 input vs DINOv2's 16x16=256; `adaptive_avg_pool2d(grid, 3)` handle
 """
 from __future__ import annotations
 
+import os
 from typing import Protocol, runtime_checkable
 
 import torch
@@ -69,7 +70,7 @@ class FrozenDINOv2TactileEncoder(nn.Module):
     def __init__(self, llm_dim: int, pool_grid: int = 3):
         super().__init__()
         self.pool_grid = pool_grid
-        self.backbone = AutoModel.from_pretrained(self.BACKBONE_NAME)
+        self.backbone = AutoModel.from_pretrained(os.environ.get("VTLA_DINOV2_PATH") or self.BACKBONE_NAME)
         for p in self.backbone.parameters():
             p.requires_grad = False
         self.backbone.eval()
